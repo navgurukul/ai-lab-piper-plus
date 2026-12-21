@@ -1,5 +1,17 @@
 # Corpus words reviewed as valid in BOTH Hindi and English (one per line).
 # They move from "words" to "ambiguous" in hi_hinglish_words.json, so the
-# neighbour vote decides per sentence. Reviewed by a Hindi speaker.
+# runtime router (line dominance / function-word lean / neighbour vote)
+# decides per sentence. Reviewed by a Hindi speaker.
 # arzoo = the voice's name: Hindi in Hindi sentences, English in English ones.
+# Issue #5 (2026-12-21, Abhishek's 40-line probe): six CMU words whose
+# corpus lines are all Hindi usage, read English by the old router:
+#   der / baar / hone / man / sun / ne
+# (use / bus / pass / glass stay hard-English: their corpus lines are the
+# English verb/noun usages, e.g. "mobile data use ho raha hai".)
 arzoo
+der
+baar
+hone
+man
+sun
+ne

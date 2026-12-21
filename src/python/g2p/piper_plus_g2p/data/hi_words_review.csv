@@ -188,7 +188,7 @@ server,73,yes,en
 with,73,yes,en
 hello,72,yes,en
 hoga,72,no,hi
-sun,72,yes,en
+sun,72,yes,amb
 apni,71,no,hi
 low,71,yes,en
 ready,71,yes,en
@@ -313,7 +313,7 @@ news,42,yes,en
 profile,42,yes,en
 seedhe,42,no,hi
 achha,41,no,hi
-der,41,yes,en
+der,41,yes,amb
 ismein,41,no,hi
 pending,41,yes,en
 pin,41,yes,en
@@ -584,7 +584,7 @@ take,21,yes,en
 type,21,yes,en
 wallet,21,yes,en
 agent,20,yes,en
-baar,20,yes,en
+baar,20,yes,amb
 drop,20,yes,en
 english,20,yes,en
 khatam,20,no,hi
@@ -937,7 +937,7 @@ digit,9,yes,en
 everything,9,yes,en
 feeling,9,yes,en
 friday,9,yes,en
-hone,9,yes,en
+hone,9,yes,amb
 hospital,9,yes,en
 humare,9,no,hi
 interesting,9,yes,en
@@ -1304,7 +1304,7 @@ measure,5,yes,en
 meet,5,yes,en
 mg,5,no,hi
 naye,5,no,hi
-ne,5,yes,en
+ne,5,yes,amb
 optimize,5,yes,en
 pakki,5,no,hi
 party,5,yes,en
@@ -1984,7 +1984,7 @@ luck,2,yes,en
 made,2,yes,en
 mahine,2,no,hi
 mahsus,2,no,hi
-man,2,yes,en
+man,2,yes,amb
 mandir,2,no,hi
 marg,2,no,hi
 match,2,yes,en

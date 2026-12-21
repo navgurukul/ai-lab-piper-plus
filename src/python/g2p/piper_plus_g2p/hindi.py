@@ -11,8 +11,11 @@ Known limitations
   but is an approximation for other spellings.
 * Words valid in BOTH Hindi romanization and English (``the`` / ``to`` /
   ``main`` / ``is`` ...) sit in the ambiguous set of
-  ``data/hi_hinglish_words.json`` and are routed by the vote of their
-  nearest unambiguous neighbours in :func:`split_latin_hinglish_runs`.
+  ``data/hi_hinglish_words.json`` and are routed by the line in
+  :func:`split_latin_hinglish_runs`: a Hindi-function-word lean
+  (``ne``, ``is``, ``main``, ``ko``, ``se``, ``to``) when the left word
+  gives no English-content evidence, a question rule for line-start
+  ``is``, and the neighbour vote as the fallback.
 """
 
 from __future__ import annotations
@@ -51,6 +54,49 @@ _RE_LATIN_SPLIT = re.compile(r"([A-Za-z]+)|([^A-Za-z]+)")
 
 # ZWJ / ZWNJ
 _JOINERS = frozenset("\u200c\u200d")
+
+# Issue #5 (routing generalization): Hindi function words that lean Hindi
+# when a line's unambiguous evidence is tied.  They are Hindi words with an
+# English collision (ne/is/main/ko/se/to); in a tied line the Hindi reading
+# is far more likely than the English one.
+_HINDI_FUNCTION_WORDS = frozenset({"ne", "is", "main", "ko", "se", "to"})
+
+# Unambiguous Hindi question words: a line-start "is" followed by one of
+# these and ending in "?" is the Hindi "is" (इस = this), not the English
+# copula ("Is sentence mein verb kahan hai?").
+_HINDI_QUESTION_WORDS = frozenset(
+    {"kahan", "kahaan", "kya", "kyon", "kyun", "kaise", "kaisa", "kab", "kitna", "kitne", "kitni"}
+)
+
+# English function words and interjections.  For the rule above these never
+# count as "English content" evidence ("sorry main late ho gaya" must keep
+# main Hindi even though "sorry" classifies en).
+_ENGLISH_FUNCTION_STOP = frozenset(
+    {
+        # articles / determiners / pronouns / quantifiers
+        "a", "an", "the", "this", "that", "these", "those", "it", "its",
+        "i", "me", "my", "you", "your", "he", "him", "his", "she", "her",
+        "we", "us", "our", "they", "them", "their", "who", "whom", "whose",
+        "which", "what", "one", "all", "both", "each", "every", "some",
+        "any", "no", "none", "either", "neither", "few", "many", "much",
+        "more", "most", "other", "another", "such", "same", "own", "very",
+        "too", "also", "just", "only", "even", "still", "yet", "ever",
+        "never", "not", "yes", "okay", "ok", "oh", "well", "sorry",
+        "please", "hello", "hi", "hey", "so", "as", "than", "then",
+        # conjunctions / prepositions
+        "and", "or", "but", "if", "nor", "for", "with", "without",
+        "within", "by", "at", "in", "into", "on", "onto", "of", "off",
+        "to", "from", "out", "up", "down", "over", "under", "above",
+        "below", "between", "among", "through", "during", "before",
+        "after", "until", "till", "since", "while", "because", "although",
+        "though", "unless", "where", "when", "why", "how", "there",
+        "here", "now",
+        # auxiliaries / copulas
+        "is", "are", "was", "were", "be", "been", "being", "am", "do",
+        "does", "did", "have", "has", "had", "can", "could", "will",
+        "would", "shall", "should", "may", "might", "must",
+    }
+)
 
 # ---------------------------------------------------------------------------
 # Devanagari tables
@@ -325,11 +371,24 @@ def split_latin_hinglish_runs(text: str) -> list[tuple[str, str]]:
     Non-letter spans (spaces, punctuation) stay attached to the preceding
     word. A leading separator is attached to the first word.
 
-    Ambiguous words (``the``, ``to``, ``is`` ...) are decided by a vote of
-    their nearest unambiguous neighbours: at each of steps 1..3 the words
-    on both sides vote, and the vote stops as soon as one side has at
-    least two votes and is ahead. On a tie the nearest neighbour wins;
-    with no voters the word keeps its standalone classification.
+    Ambiguous words (``the``, ``to``, ``is`` ...) are decided in three
+    steps:
+
+    1. Hindi function words (``ne``, ``is``, ``main``, ``ko``, ``se``,
+       ``to``) lean Hindi when the word on the LEFT gives no
+       English-content evidence: a Hindi word ("mujhe to yeh game pasand
+       hai") or an English function word / interjection ("sorry, main late
+       ho gaya").  With an English content word on the left, nothing on
+       the left, or an ambiguous word there, the neighbour vote decides
+       ("do you know the main reason", "Main aapko senior team se connect
+       kar raha hoon").
+    2. A line-start ``is`` in a Hindi question leans Hindi when the line
+       has a Hindi question word and ends in ``?`` ("Is sentence mein verb
+       kahan hai?" = is = इस).
+    3. Fallback: the old neighbour vote - at each of steps 1..3 the words
+       on both sides vote, and the vote stops as soon as one side has at
+       least two votes and is ahead.  On a tie the nearest neighbour wins;
+       with no voters the word keeps its standalone classification.
     """
     pieces = [p for p in _RE_LATIN_SPLIT.split(text) if p]
     if not pieces:
@@ -340,9 +399,45 @@ def split_latin_hinglish_runs(text: str) -> list[tuple[str, str]]:
     ]
     word_idx = [i for i, t in enumerate(tags) if t is not None]
 
+    # Step 2 (question rule): "Is sentence mein verb kahan hai?" starts
+    # with the Hindi "is" (इस), not the English copula.  The question word
+    # + "?" make the line unambiguously Hinglish.
+    line_question = (
+        word_idx
+        and word_idx[0] == 0
+        and pieces[0].strip(_STRIP_MARKS).lower() == "is"
+        and text.rstrip().endswith("?")
+        and any(
+            w.strip(_STRIP_MARKS).lower() in _HINDI_QUESTION_WORDS
+            for w in pieces[1:]
+            if w.isalpha()
+        )
+    )
+    if line_question:
+        tags[0] = "hi"
+
     for pos, i in enumerate(word_idx):
         if tags[i] != "amb":
             continue
+
+        # Step 1: the Hindi-function-word lean (see docstring).  The left
+        # neighbour's OWN classification decides - not its resolved tag -
+        # so an ambiguous word there ("the main reason") blocks the lean.
+        if pieces[i].strip(_STRIP_MARKS).lower() in _HINDI_FUNCTION_WORDS:
+            left_pos = word_idx[pos - 1] if pos - 1 >= 0 else None
+            left_w = pieces[left_pos] if left_pos is not None else ""
+            left_cls = classify_latin_word(left_w) if left_pos is not None else None
+            if left_cls is not None and (
+                left_cls == "hi"
+                or (
+                    left_cls == "en"
+                    and left_w.strip(_STRIP_MARKS).lower() in _ENGLISH_FUNCTION_STOP
+                )
+            ):
+                tags[i] = "hi"
+                continue
+
+        # Step 3: the old neighbour vote, kept as the fallback.
         votes = {"hi": 0, "en": 0}
         nearest = None
         for step in (1, 2, 3):
