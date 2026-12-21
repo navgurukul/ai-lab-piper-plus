@@ -335,6 +335,15 @@ def create_parser():
         default=None,
         help="Path to checkpoint to resume from",
     )
+    parser.add_argument(
+        "--resume-weights-only",
+        action="store_true",
+        default=False,
+        help="Round 7 (SageMaker): load checkpoint weights only (strict=False) "
+        "and restart training from epoch 0 with a fresh optimizer and LR "
+        "schedule. Use when the checkpoint's LR schedule is exhausted "
+        "(e.g. cosine annealed at the final epoch of a previous run).",
+    )
     VitsModel.add_model_specific_args(parser)
     # Zero-shot speaker conditioning arguments
     parser.add_argument(
@@ -774,17 +783,16 @@ def main():
         _LOGGER.debug(
             "Loading weights from checkpoint: %s", args.resume_from_checkpoint
         )
-        try:
-            # まずは通常のResumeを試みる
-            trainer.fit(model, ckpt_path=args.resume_from_checkpoint)
-        except (RuntimeError, KeyError, NotImplementedError, UnpicklingError) as e:
-            # RuntimeError (size mismatchなど) や KeyError (optimizer stateなし) が発生した場合
-            _LOGGER.warning("Graceful resume failed with error: %s", e)
-            _LOGGER.info("Attempting to load weights only (strict=False)...")
-
-            # モデルの重みだけをロードする (不一致は許容)
-            # NOTE: weights_only=False is required to handle PosixPath objects in checkpoints
-            # This poses a security risk - only load trusted checkpoints
+        if args.resume_weights_only:
+            # Round 7 (SageMaker): weights-only resume. The checkpoint's cosine
+            # LR schedule is exhausted (trained to its final epoch), so a full
+            # resume would continue at lr_min. Instead: load model weights only
+            # (strict=False), restart from epoch 0 with a fresh optimizer and
+            # LR schedule.
+            _LOGGER.info(
+                "Weights-only resume from checkpoint: %s",
+                args.resume_from_checkpoint,
+            )
             checkpoint = torch.load(
                 args.resume_from_checkpoint, map_location="cpu", weights_only=False
             )
@@ -796,10 +804,9 @@ def main():
             model.load_state_dict(normalized_sd, strict=False)
 
             _LOGGER.warning(
-                "Weights were loaded with strict=False, but optimizer state and "
-                "epoch counter are NOT restored: training restarts from epoch 0. "
-                "If this checkpoint was meant to continue a run, stop here and "
-                "investigate the error above instead of letting it retrain."
+                "Weights loaded with strict=False; optimizer state and epoch "
+                "counter are NOT restored: training restarts from epoch 0 with "
+                "a fresh optimizer and LR schedule."
             )
 
             # argsからresume_from_checkpointを削除
@@ -812,6 +819,45 @@ def main():
 
             # 新しいTrainerで学習を開始
             trainer.fit(model)
+        else:
+            try:
+                # まずは通常のResumeを試みる
+                trainer.fit(model, ckpt_path=args.resume_from_checkpoint)
+            except (RuntimeError, KeyError, NotImplementedError, UnpicklingError) as e:
+                # RuntimeError (size mismatchなど) や KeyError (optimizer stateなし) が発生した場合
+                _LOGGER.warning("Graceful resume failed with error: %s", e)
+                _LOGGER.info("Attempting to load weights only (strict=False)...")
+
+                # モデルの重みだけをロードする (不一致は許容)
+                # NOTE: weights_only=False is required to handle PosixPath objects in checkpoints
+                # This poses a security risk - only load trusted checkpoints
+                checkpoint = torch.load(
+                    args.resume_from_checkpoint, map_location="cpu", weights_only=False
+                )
+                normalized_sd, _ = normalize_checkpoint_state_dict(
+                    checkpoint["state_dict"],
+                    model.state_dict(),
+                    checkpoint_path=args.resume_from_checkpoint,
+                )
+                model.load_state_dict(normalized_sd, strict=False)
+
+                _LOGGER.warning(
+                    "Weights were loaded with strict=False, but optimizer state and "
+                    "epoch counter are NOT restored: training restarts from epoch 0. "
+                    "If this checkpoint was meant to continue a run, stop here and "
+                    "investigate the error above instead of letting it retrain."
+                )
+
+                # argsからresume_from_checkpointを削除
+                args_dict = vars(args)
+                if "resume_from_checkpoint" in args_dict:
+                    del args_dict["resume_from_checkpoint"]
+
+                # 新しいTrainerインスタンスを作成（ckpt_pathをクリアするため）
+                trainer = _build_trainer(args, loggers, num_gpus, num_speakers)
+
+                # 新しいTrainerで学習を開始
+                trainer.fit(model)
     else:
         # チェックポイントが指定されていない場合は、通常通り学習を開始
         trainer.fit(model)

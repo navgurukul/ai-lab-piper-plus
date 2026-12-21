@@ -11,6 +11,11 @@ from .commons import get_padding
 from .mb_istft import MBiSTFTGenerator
 
 
+# Round 7 E5: posterior sigma floor (anti-collapse).  Prevents logs_q drifting
+# to -inf so the flow prior keeps stochastic capacity during training.
+POSTERIOR_LOGS_FLOOR = math.log(0.01)  # sigma >= 0.01
+
+
 class InferOutput(NamedTuple):
     """Return type of :meth:`SynthesizerTrn.infer`.
 
@@ -317,6 +322,8 @@ class PosteriorEncoder(nn.Module):
         x = self.enc(x, x_mask, g=g)
         stats = self.proj(x) * x_mask
         m, logs = torch.split(stats, self.out_channels, dim=1)
+        # Round 7 E5: clamp posterior logs so q(z|x) cannot collapse to a point.
+        logs = torch.clamp(logs, min=POSTERIOR_LOGS_FLOOR)
         z = (m + torch.randn_like(m) * torch.exp(logs)) * x_mask
         return z, m, logs, x_mask
 

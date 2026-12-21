@@ -15,6 +15,9 @@ from enum import StrEnum
 from multiprocessing import JoinableQueue, Process, Queue
 from pathlib import Path
 
+import numpy as np
+import torch
+
 
 try:
     from piper_phonemize import (
@@ -65,7 +68,12 @@ from piper_plus_g2p.japanese import JapanesePhonemizer
 from piper_plus_g2p.multilingual import MultilingualPhonemizer, UnicodeLanguageDetector
 
 from .f0_extraction import cache_f0
-from .norm_audio import cache_norm_audio, cache_norm_audio_fast, make_silence_detector
+from .norm_audio import (
+    cache_norm_audio,
+    cache_norm_audio_fast,
+    cache_norm_audio_no_vad,
+    make_silence_detector,
+)
 
 
 _DIR = Path(__file__).parent
@@ -183,6 +191,41 @@ def main() -> None:
         "(~50x faster, default: enabled). Use --no-energy-vad to "
         "fall back to Silero VAD.",
     )
+    # Round 7 (trail fix): energy VAD trims ~285 ms from word ends, which the
+    # round-6 renders inherited as unnatural truncated tails. --no-vad caches
+    # audio resample-only, preserving natural word-ending tails.
+    parser.add_argument(
+        "--no-vad",
+        action="store_true",
+        default=False,
+        help="Skip VAD trimming; cache audio as-is (resample only). "
+        "Use for pre-cleaned corpora whose natural tails must be preserved.",
+    )
+    # Round 11 (pause fix): clause punctuation (, . ! danda) is normally
+    # DROPPED by the encoder (not in the phoneme_id_map).  With --pause-token,
+    # those characters are substituted with a map symbol (e.g. "[", the
+    # unused id-8 row) so the duration predictor can learn real clause
+    # pauses from the corpus audio.  Leave unset for round-10 behaviour.
+    parser.add_argument(
+        "--pause-token",
+        default=None,
+        help="Map symbol to substitute for clause punctuation (, . ! danda) "
+        "in the phoneme sequence (round 11 pause fix; e.g. '['). "
+        "Default: None = punctuation dropped (round-10 behaviour).",
+    )
+    # Round 12 (utterance-ends fix): the synthetic corpus's sentence-final
+    # word fades out (measured ~10+ dB below body RMS on the r11 corpus;
+    # ear feedback 2026-11-26 confirmed weak sentence endings).  With
+    # --final-word-norm the cached audio's faded tail is boosted to body
+    # level (capped at +12 dB, crossfaded) so the model stops learning the
+    # fade-out.  The cached spectrogram is rebuilt to match.
+    parser.add_argument(
+        "--final-word-norm",
+        action="store_true",
+        default=False,
+        help="Boost each utterance's faded final tail to body RMS level "
+        "(round 12 utterance-ends fix).",
+    )
     args = parser.parse_args()
 
     if args.single_speaker and (args.speaker_id is not None):
@@ -202,7 +245,9 @@ def main() -> None:
     warnings.filterwarnings("ignore", category=UserWarning)
 
     # Log VAD mode
-    if args.energy_vad:
+    if getattr(args, "no_vad", False):
+        _LOGGER.info("Using NO VAD (--no-vad: resample-only, natural tails kept)")
+    elif args.energy_vad:
         _LOGGER.info("Using energy-based VAD (fast mode, ~50x faster than Silero)")
     else:
         _LOGGER.info("Using Silero ONNX VAD (--no-energy-vad)")
@@ -241,6 +286,32 @@ def main() -> None:
         _LOGGER.info(
             "Using pyopenjtalk for Japanese phonemization (%s symbols)",
             len(japanese_id_map),
+        )
+
+    # Round 11 (pause fix): --pause-token must exist in the id map, or the
+    # encoder would silently drop it and the dataset would silently regress
+    # to round-10 behaviour.  Fail fast instead.
+    if getattr(args, "pause_token", None):
+        id_map = getattr(args, "phoneme_id_map", None)
+        if id_map is None:
+            _LOGGER.fatal(
+                "--pause-token requires the multilingual phonemization path "
+                "(language with 3+ parts); the id map is not available."
+            )
+            return
+        if args.pause_token not in id_map:
+            _LOGGER.fatal(
+                "Pause token %r not found in phoneme_id_map (%d symbols). "
+                "Check the map and re-run.",
+                args.pause_token,
+                len(id_map),
+            )
+            return
+        _LOGGER.info(
+            "Pause token enabled: clause punctuation (, . ! danda) -> %r "
+            "(ids %s)",
+            args.pause_token,
+            id_map[args.pause_token],
         )
 
     # Convert to paths and create output directories
@@ -433,14 +504,18 @@ def main() -> None:
 
         _LOGGER.debug("Waiting for jobs to finish")
         missing_phonemes: Counter[str] = Counter()
+        final_word_gains: list[float] = []
         for _ in range(num_utterances):
             utt = queue_out.get()
             if utt is not None:
+                if utt.final_word_gain_db is not None:
+                    final_word_gains.append(utt.final_word_gain_db)
                 if utt.speaker is not None:
                     utt.speaker_id = speaker_ids[utt.speaker]
 
                 utt_dict = dataclasses.asdict(utt)
                 utt_dict.pop("missing_phonemes")
+                utt_dict.pop("final_word_gain_db")  # round-12 bookkeeping, not a label
 
                 # JSONL
                 json.dump(
@@ -468,6 +543,22 @@ def main() -> None:
                 _LOGGER.warning("Missing %s (%s)", phoneme, count)
 
             _LOGGER.warning("Missing %s phoneme(s)", len(missing_phonemes))
+
+        # Round 12 (utterance-ends fix): summarize the normalization.
+        # VERIFY step 0.6 checks that this line is present and that the
+        # mean boost is in the expected ~+3 to +12 dB band.
+        if final_word_gains:
+            boosted = sum(1 for g in final_word_gains if g > 0.0)
+            mean_gain = sum(final_word_gains) / len(final_word_gains)
+            max_gain = max(final_word_gains)
+            _LOGGER.info(
+                "Final-word normalization: %d/%d utterances boosted "
+                "(mean +%.2f dB, max +%.2f dB)",
+                boosted,
+                len(final_word_gains),
+                mean_gain,
+                max_gain,
+            )
 
     # Signal workers to stop
     for _proc in processes:
@@ -499,7 +590,14 @@ def _cache_audio(
     utt: "Utterance",
     silence_detector: "SileroVoiceActivityDetector | None",  # noqa: F821
 ) -> tuple[Path, Path]:
-    """Dispatch audio caching to energy VAD or Silero VAD based on args."""
+    """Dispatch audio caching to energy VAD, Silero VAD, or no VAD based on args."""
+    # Round 7 (trail fix): --no-vad preserves natural word-ending tails.
+    if getattr(args, "no_vad", False):
+        return cache_norm_audio_no_vad(
+            utt.audio_path,
+            args.cache_dir,
+            args.sample_rate,
+        )
     if getattr(args, "energy_vad", True):
         return cache_norm_audio_fast(
             utt.audio_path,
@@ -516,6 +614,115 @@ def _cache_audio(
             silence_detector,
             args.sample_rate,
         )
+
+
+# -----------------------------------------------------------------------------
+# Round 12 (utterance-ends fix): final-word (faded tail) normalization
+# -----------------------------------------------------------------------------
+
+
+def _rms_frames(x: np.ndarray, frame: int, hop: int) -> np.ndarray:
+    """Per-frame RMS of a 1-D float signal (frames past the end are dropped)."""
+    if len(x) < frame:
+        return np.zeros(0, dtype=np.float64)
+    n_frames = 1 + (len(x) - frame) // hop
+    idx = np.arange(n_frames)[:, None] * hop + np.arange(frame)[None, :]
+    return np.sqrt(np.mean(x[idx] ** 2, axis=1))
+
+
+def _final_word_boost(x: np.ndarray, sample_rate: int) -> tuple[np.ndarray, float]:
+    """Boost the faded sentence-final tail of ``x`` to body RMS level.
+
+    The corpus defect is a fade-out on the last word: the tail (~400 ms
+    before the final speech frame) measures ~10+ dB below the body.  The
+    tail is scaled up to the body RMS with a +12 dB cap and a 25 ms
+    crossfade at its onset; the result is only written when the boost is
+    at least 0.5 dB (below that it is inaudible and the file stays
+    byte-identical to the cache).
+
+    Returns the (possibly unchanged) signal and the applied gain in dB.
+    """
+    frame = int(sample_rate * 0.025)  # 25 ms frames
+    hop = int(sample_rate * 0.010)  # 10 ms hop
+    tail_frames = max(1, int(0.400 / (hop / sample_rate)))  # 400 ms tail
+
+    rms = _rms_frames(x, frame, hop)
+    if rms.size < 4:
+        return x, 0.0
+
+    floor = float(np.percentile(rms, 5)) * 2.0
+    thresh = max(floor, 1e-3)
+    speech = rms > thresh
+    if not speech.any():
+        return x, 0.0
+
+    end = int(np.flatnonzero(speech)[-1])
+    tail_start = max(0, end - tail_frames)
+    if tail_start >= end:
+        return x, 0.0
+
+    s0 = tail_start * hop
+    s1 = min(len(x), end * hop + frame)
+    if s1 - s0 < int(sample_rate * 0.080):  # tail must be >= 80 ms
+        return x, 0.0
+
+    body_speech = speech[:tail_start]
+    if body_speech.any():
+        body_rms = float(np.median(rms[:tail_start][body_speech]))
+    else:
+        # Tail starts at the beginning of speech: compare against the
+        # speech median excluding the tail itself.
+        body_rms = float(np.median(rms[speech][:-tail_frames]))
+
+    tail_rms = float(np.sqrt(np.mean(x[s0:s1] ** 2)))
+    if tail_rms <= 0.0 or tail_rms >= body_rms:
+        return x, 0.0
+
+    gain = min(12.0, 20.0 * np.log10(body_rms / tail_rms))
+    if gain < 0.5:
+        return x, 0.0
+
+    g = 10.0 ** (gain / 20.0)
+    x = x.copy()
+    x[s0:s1] *= g
+
+    # 25 ms crossfade at the tail onset to avoid a click
+    fade = min(int(sample_rate * 0.025), s1 - s0)
+    if fade > 0:
+        ramp = np.linspace(1.0, g, fade, dtype=np.float32)
+        x[s0 : s0 + fade] *= ramp / g
+
+    return x, gain
+
+
+def _apply_final_word_norm(
+    audio_norm_path: Path, audio_spec_path: Path, sample_rate: int
+) -> float:
+    """Apply final-word normalization to a cached audio tensor.
+
+    Rewrites the cached ``.pt`` audio tensor and rebuilds the cached
+    ``.spec.pt`` spectrogram (same parameters as ``cache_norm_audio_no_vad``).
+    Returns the applied gain in dB (0.0 = tail was already at body level).
+    """
+    from .norm_audio import _atomic_torch_save  # noqa: PLC0415
+    from .vits.mel_processing import spectrogram_torch  # noqa: PLC0415
+
+    audio = torch.load(audio_norm_path, weights_only=True)
+    x = audio.squeeze(0).numpy()
+    x, gain_db = _final_word_boost(x, sample_rate)
+    if gain_db > 0.0:
+        audio = torch.from_numpy(x).unsqueeze(0)
+        _atomic_torch_save(audio, audio_norm_path)
+        spec = spectrogram_torch(
+            y=audio,
+            n_fft=1024,
+            sampling_rate=sample_rate,
+            hop_size=256,
+            win_size=1024,
+            center=False,
+        ).squeeze(0)
+        _atomic_torch_save(spec.half(), audio_spec_path)
+    return gain_db
 
 
 def phonemize_batch_espeak(
@@ -817,8 +1024,13 @@ def _phonemize_batch_multilingual_impl(
             make_silence_detector() if not getattr(args, "energy_vad", True) else None
         )
 
-        # PiperEncoder handles PUA mapping + BOS/EOS/padding
-        encoder = PiperEncoder(args.phoneme_id_map)
+        # PiperEncoder handles PUA mapping + BOS/EOS/padding.
+        # Round 11 (pause fix): with --pause-token set, clause punctuation
+        # is mapped to that symbol instead of being dropped.
+        encoder = PiperEncoder(
+            args.phoneme_id_map,
+            pause_token=getattr(args, "pause_token", None),
+        )
 
         # EOS tokens that JapanesePhonemizer may emit (strip from segments)
         _eos_tokens = frozenset({"$", "?", "?!", "?.", "?~"})
@@ -923,6 +1135,16 @@ def _phonemize_batch_multilingual_impl(
                             args, utt, silence_detector
                         )
 
+                        # Round 12 (utterance-ends fix): normalize the faded
+                        # final tail in the cached audio + spec (see the
+                        # helper docs below for thresholds/caps).
+                        if getattr(args, "final_word_norm", False):
+                            utt.final_word_gain_db = _apply_final_word_norm(
+                                utt.audio_norm_path,
+                                utt.audio_spec_path,
+                                args.sample_rate,
+                            )
+
                         if getattr(args, "extract_f0", False):
                             utt.f0_path = cache_f0(
                                 utt.audio_path,
@@ -988,6 +1210,9 @@ class Utterance:
     audio_norm_path: Path | None = None
     audio_spec_path: Path | None = None
     f0_path: Path | None = None  # Path to cached F0 values
+    # Round 12 (utterance-ends fix): gain applied by --final-word-norm (dB);
+    # None = not applied (flag off / audio skipped).
+    final_word_gain_db: float | None = None
     missing_phonemes: "Counter[str]" = field(default_factory=Counter)
 
 

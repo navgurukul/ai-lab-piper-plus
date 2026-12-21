@@ -18,12 +18,16 @@ from .commons import (
 )
 from .dataset import Batch, PiperDataset, SpeakerBalancedBatchSampler, UtteranceCollate
 from .losses import (
+    comb_loss,
     dino_loss,
     discriminator_loss,
+    f0_loss,
     feature_loss,
+    flatness_loss,
     generator_loss,
     kl_loss,
     mel_speaker_consistency_loss,
+    noise_weighted_mel_loss,
     speaker_consistency_loss,
 )
 from .mb_istft import PQMF
@@ -210,6 +214,38 @@ class VitsModel(pl.LightningModule):
         warmup_epochs: int = 5,
         c_mel: int = 45,
         c_kl: float = 1.0,
+        # Round 7 (flatness collapse): c_adv scales (adversarial +
+        # feature-matching) against the reconstruction terms (E1); c_flat
+        # enables the flatness-gap loss (E2, 0 = off); noise_weighted_mel
+        # switches the L1 mel loss to noise-target emphasis (E3).
+        c_adv: float = 1.0,
+        # Round 8: E2 switched ON.  Start weight 0.1 calibrated 2026-11-05
+        # by measuring the flatness-gap term on round-7 audio (see kit
+        # README "c_flat calibration"): the natural per-frame gap scale is
+        # ~1.9-2.4 nats, so 0.1 puts the initial term at ~0.2 - a modest
+        # fraction of the main losses - and the term self-decays as the
+        # output converges to its targets.  Tune UPWARD at ear gates if
+        # cluster smears persist.
+        c_flat: float = 0.1,
+        # Round 10 (frame-rate buzz): c_comb enables the comb-gap loss
+        # (0 = off).  Round 11 raises the weight 0.05 -> 0.1 (round 10
+        # improved 15/15 but stopped at 3.09 dB vs the <= 2 dB gate) and
+        # the comb margin moves 1.0 -> 0.5 dB (losses.py) so the term
+        # stays active on milder frames instead of self-decaying early.
+        c_comb: float = 0.1,
+        # Round 11 (pitch drift): c_f0 enables the F0 band loss (0 = off).
+        # Start weight 0.5 calibrated 2026-11-16 by measuring the raw term
+        # on round-10 renders with the loss's OWN crepe decode (~246 Hz vs
+        # the recordings' battery-measured ~215 Hz; crepe-on-renders ~=
+        # battery-on-renders, +5 Hz) -> deviation ~2.35 st, band 0.8 st ->
+        # active term ~1.55 st, so 0.5 puts the initial term at ~0.8 - a
+        # modest fraction of the main losses - and it self-decays as the
+        # mean pitch enters the band.  Requires torchcrepe in the training
+        # env.
+        c_f0: float = 0.5,
+        f0_center: float = 215.0,
+        f0_band_st: float = 0.8,
+        noise_weighted_mel: bool = False,
         grad_clip: float | None = None,
         num_workers: int = 2,
         seed: int = 1234,
@@ -951,13 +987,74 @@ class VitsModel(pl.LightningModule):
             loss_dur = torch.sum(l_length.float())
             # Clamp SDP NLL to prevent loss_dur from dominating loss_gen_all
             loss_dur = torch.clamp(loss_dur, min=-100.0)
-            loss_mel = F.l1_loss(y_mel, y_hat_mel) * self.hparams.c_mel
+            # Round 7 E3: noise-target emphasis (per-frame weight = target
+            # noise content) when --noise-weighted-mel is passed.
+            if self.hparams.noise_weighted_mel:
+                loss_mel = noise_weighted_mel_loss(
+                    y_mel,
+                    y_hat_mel,
+                    y,
+                    n_fft=self.hparams.filter_length,
+                    hop_length=self.hparams.hop_length,
+                    win_length=self.hparams.win_length,
+                    sample_rate=self.hparams.sample_rate,
+                    mel_fmin=self.hparams.mel_fmin,
+                    mel_fmax=self.hparams.mel_fmax,
+                ) * self.hparams.c_mel
+            else:
+                loss_mel = F.l1_loss(y_mel, y_hat_mel) * self.hparams.c_mel
             loss_kl = kl_loss(z_p, logs_q, m_p, logs_p, z_mask) * kl_weight
 
             loss_fm = feature_loss(fmap_r, fmap_g)
             loss_gen, _losses_gen = generator_loss(y_d_hat_g)
 
-            loss_gen_all = loss_gen + loss_fm + loss_mel + loss_dur + loss_kl
+            # Round 7 E1: c_adv scales the GAN pair against the reconstruction
+            # terms; E2 adds the flatness-gap loss when c_flat > 0.
+            loss_gen_all = (
+                (loss_gen + loss_fm) * self.hparams.c_adv
+                + loss_mel
+                + loss_dur
+                + loss_kl
+            )
+            if self.hparams.c_flat > 0:
+                loss_flat = flatness_loss(
+                    y_hat,
+                    y,
+                    n_fft=self.hparams.filter_length,
+                    hop_length=self.hparams.hop_length,
+                    win_length=self.hparams.win_length,
+                ) * self.hparams.c_flat
+                if not torch.isfinite(loss_flat):
+                    _LOGGER.warning("loss_flat non-finite -> set to 0")
+                    loss_flat = loss_flat * 0.0
+                loss_gen_all = loss_gen_all + loss_flat
+                self._log_with_batch_info("loss_flat", loss_flat, batch)
+
+            if self.hparams.c_comb > 0:
+                loss_comb = comb_loss(
+                    y_hat,
+                    sample_rate=self.hparams.sample_rate,
+                ) * self.hparams.c_comb
+                if not torch.isfinite(loss_comb):
+                    _LOGGER.warning("loss_comb non-finite -> set to 0")
+                    loss_comb = loss_comb * 0.0
+                loss_gen_all = loss_gen_all + loss_comb
+                self._log_with_batch_info("loss_comb", loss_comb, batch)
+
+            if self.hparams.c_f0 > 0:
+                torch.cuda.empty_cache()
+                loss_f0 = f0_loss(
+                    y_hat,
+                    sample_rate=self.hparams.sample_rate,
+                    hop_length=self.hparams.hop_length,
+                    f0_center=self.hparams.f0_center,
+                    f0_band_st=self.hparams.f0_band_st,
+                ) * self.hparams.c_f0
+                if not torch.isfinite(loss_f0):
+                    _LOGGER.warning("loss_f0 non-finite -> set to 0")
+                    loss_f0 = loss_f0 * 0.0
+                loss_gen_all = loss_gen_all + loss_f0
+                self._log_with_batch_info("loss_f0", loss_f0, batch)
 
             # MB-iSTFT: sub-band STFT loss
             if o_mb is not None:
@@ -1473,5 +1570,70 @@ class VitsModel(pl.LightningModule):
             default=1.0,
             help="Weight for mel speaker consistency loss (default: 1.0). "
             "Active only for multi-speaker models. Set to 0 to disable.",
+        )
+        # Round 7 (flatness collapse) knobs — exposed so the CLI value flows
+        # through save_hyperparameters into hparams.yaml (CLI always overrides
+        # the __init__ default, same as c_sub_stft).
+        parser.add_argument(
+            "--c-mel",
+            type=float,
+            default=45,
+            help="Mel reconstruction loss weight (round 7 E1: 30)",
+        )
+        parser.add_argument(
+            "--c-kl",
+            type=float,
+            default=1.0,
+            help="KL loss weight (round 7 E5: 0.5)",
+        )
+        parser.add_argument(
+            "--c-adv",
+            type=float,
+            default=1.0,
+            help="Multiplier on (adversarial + feature-matching) losses "
+            "(round 7 E1: 3.0)",
+        )
+        parser.add_argument(
+            "--c-flat",
+            type=float,
+            default=0.0,
+            help="Flatness-gap loss weight (round 8 E2; 0 = off)",
+        )
+        parser.add_argument(
+            "--c-comb",
+            type=float,
+            default=0.0,
+            help="Comb-gap loss weight (round 10; 0 = off)",
+        )
+        parser.add_argument(
+            "--c-f0",
+            type=float,
+            default=0.0,
+            help="F0 band loss weight (round 11 pitch fix; 0 = off). "
+            "Requires torchcrepe in the training env.",
+        )
+        parser.add_argument(
+            "--f0-center",
+            type=float,
+            default=215.0,
+            help="F0 band centre in Hz (round 12: 215)",
+        )
+        parser.add_argument(
+            "--f0-band-st",
+            type=float,
+            default=0.8,
+            help="F0 dead band in semitones (round 12: 0.8)",
+        )
+        parser.add_argument(
+            "--segment-size",
+            type=int,
+            default=8192,
+            help="Training slice size in samples (round 7 E4: 16384)",
+        )
+        parser.add_argument(
+            "--noise-weighted-mel",
+            action="store_true",
+            default=False,
+            help="Use noise-target emphasis on the L1 mel loss (round 7 E3)",
         )
         return parent_parser

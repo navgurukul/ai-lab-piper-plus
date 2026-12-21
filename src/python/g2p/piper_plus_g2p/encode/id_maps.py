@@ -418,15 +418,17 @@ def get_phoneme_id_map(language: str) -> dict[str, list[int]]:
     ------
     ValueError
         If *language* is not a recognized code.  Supported single-language
-        codes: ``"ja"``, ``"ko"``, ``"sv"``, ``"hi"``.  Composite codes (e.g.
+        codes: ``"ja"``, ``"ko"``, ``"sv"``, ``"hi"``, ``"hinglish"``
+        (Route A: first-class alias of ``"hi"``).  Composite codes (e.g.
         ``"ja-en-zh-ko-es-fr-pt-sv"``) and ``"multilingual"`` also work.
     """
     if language == "ja":
         return _build_japanese_id_map()
 
     # Single-language codes that use the multilingual map
-    # (ko and sv share symbols with other languages via the unified map)
-    if language in ("ko", "sv", "hi"):
+    # (ko and sv share symbols with other languages via the unified map;
+    # hinglish is the Route A alias of hi)
+    if language in ("ko", "sv", "hi", "hinglish"):
         return _build_multilingual_id_map()
 
     # Multilingual composite code (e.g. "ja-en-zh-es-fr-pt",

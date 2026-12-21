@@ -56,6 +56,12 @@ _LANGUAGE_TABLE = [
     ("pt-PT", ".portuguese", "EuropeanPortuguesePhonemizer"),
     ("sv", ".swedish", "SwedishPhonemizer"),
     ("hi", ".hindi", "HindiPhonemizer"),
+    # Route A (round-12 rerun): "hinglish" is a first-class language entry
+    # that dispatches to the same phonemizer as "hi".  The composite config
+    # language string (e.g. ja-en-zh-es-fr-pt-hinglish) is what preprocess
+    # and the ONNX config consume; the symbol map is the union of all
+    # inventories for any composite, so num_symbols is unchanged (202).
+    ("hinglish", ".hindi", "HindiPhonemizer"),
 ]
 
 # Human-readable skip reasons for languages with optional dependencies

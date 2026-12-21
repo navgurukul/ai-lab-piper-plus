@@ -19,6 +19,15 @@ __all__ = ["PiperEncoder"]
 
 _log = logging.getLogger(__name__)
 
+# Round 11 (pause fix): clause punctuation that the hi/en phonemizers emit
+# but that has no row in the phoneme_id_map (so the encoder drops it).
+# With ``pause_token`` set, these are substituted with a real map symbol
+# (the unused "[" row, id 8) so the model can learn clause pauses.
+# "?" is deliberately NOT here: it already maps to id 3 (question EOS)
+# and adds question intonation.  ";" / ":" keep their round-10 behaviour
+# (dropped).
+_PAUSE_SOURCE_CHARS = frozenset(", . ! ।".split())
+
 
 class PiperEncoder:
     """Encode IPA token sequences into Piper ``phoneme_ids``.
@@ -36,9 +45,14 @@ class PiperEncoder:
         phoneme_id_map: dict[str, list[int]],
         *,
         strict: bool = False,
+        pause_token: str | None = None,
     ) -> None:
         self._id_map = phoneme_id_map
         self._strict = strict
+        # Round 11 (pause fix): when set, clause punctuation (",", ".",
+        # "!", danda) is substituted with this symbol instead of being
+        # dropped.  None = round-10 behaviour (punctuation dropped).
+        self._pause_token = pause_token
 
     # -----------------------------------------------------------------
     # Public API
@@ -111,6 +125,8 @@ class PiperEncoder:
         for token in tokens:
             mapped = map_token(token)
             for ch in mapped:
+                if self._pause_token is not None and ch in _PAUSE_SOURCE_CHARS:
+                    ch = self._pause_token
                 if ch in self._id_map:
                     ids.extend(self._id_map[ch])
                 else:

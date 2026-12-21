@@ -113,8 +113,12 @@ class UnicodeLanguageDetector:
         # Latin-script languages available (for disambiguation if needed)
         self._has_sv = "sv" in self.languages
         self._has_hi = "hi" in self.languages
+        # Route A (round-12 rerun): "hinglish" is a first-class language entry
+        # that dispatches to the same phonemizer as "hi" (registry table row).
+        self._has_hinglish = "hinglish" in self.languages
         self._latin_languages = {
-            lang for lang in languages if lang in ("en", "es", "pt", "fr", "sv", "hi")
+            lang for lang in languages
+            if lang in ("en", "es", "pt", "fr", "sv", "hi", "hinglish")
         }
         # Conservative gate for the Swedish per-word post-pass (Issue #539):
         # only when Swedish is requested alongside >=2 Latin-script languages
@@ -122,7 +126,7 @@ class UnicodeLanguageDetector:
         self._detect_swedish = self._has_sv and len(self._latin_languages) >= 2
         # Hinglish word-level split: Latin is shared with English, so one ASCII
         # run must become [hi][en][hi]… when both languages are requested.
-        self._detect_hinglish = self._has_hi and "en" in self.languages
+        self._detect_hinglish = (self._has_hi or self._has_hinglish) and "en" in self.languages
 
     def detect_char(self, ch: str, context_has_kana: bool = False) -> str | None:  # noqa: PLR0911
         """Detect language for a single character.
@@ -223,7 +227,11 @@ class UnicodeLanguageDetector:
 
         # Devanagari: U+0900-097F (Hindi and related). Danda / digits in this
         # block are treated as Hindi so they attach to the surrounding run.
+        # Route A: the segment label follows the registered code ("hinglish"
+        # when that entry is present, legacy "hi" otherwise).
         if 0x0900 <= code <= 0x097F:
+            if self._has_hinglish:
+                return "hinglish"
             return "hi" if self._has_hi else None
 
         # Neutral: whitespace, digits, ASCII punctuation, etc.
@@ -363,17 +371,21 @@ def _refine_latin_segments_for_hinglish(
     """Split default-Latin (English) runs into word-level ``hi`` / ``en``.
 
     Devanagari ``hi`` segments and non-default languages are left untouched.
-    Adjacent runs of the same language are merged after the split.
+    Adjacent runs of the same language are merged after the split.  Route A:
+    when "hinglish" is the registered code the split labels are relabeled to
+    it (same phonemizer either way); the legacy "hi" label is kept otherwise.
     """
     from .hindi import split_latin_hinglish_runs  # noqa: PLC0415
 
+    hinglish_label = "hinglish" if detector._has_hinglish else "hi"
     default = detector.default_latin_language
     result: list[tuple[str, str]] = []
     for lang, text in segments:
         if lang != default:
-            result.append((lang, text))
+            result.append((hinglish_label if lang == "hi" else lang, text))
             continue
-        result.extend(split_latin_hinglish_runs(text))
+        result.extend((hinglish_label if l == "hi" else l, t)
+                      for l, t in split_latin_hinglish_runs(text))
 
     merged: list[tuple[str, str]] = []
     for lang, text in result:
@@ -454,6 +466,17 @@ class MultilingualPhonemizer(Phonemizer):
         of acronyms and loanwords inserted into a Chinese sentence.
         """
         from .registry import get_phonemizer  # noqa: PLC0415
+
+        # Round 12 (numerics fix): expand digits/times/currency to spoken
+        # words before segmentation.  The hi/en phonemizers drop
+        # non-alphabetic runs, so "Rs 2,450" or a pincode produced no
+        # phones in rounds 7-11 (trained-in digit silence).  The
+        # normalizer is idempotent and leaves texts without numerics
+        # byte-identical; training labels stay raw text (round-12 dataset
+        # rows carry both forms, see Round12_training_note.md section 1).
+        from .numerics import normalize_text as _normalize_numerics  # noqa: PLC0415
+
+        text = _normalize_numerics(text)
 
         # Pre-compute has_kana once and pass to _segment_text_multilingual
         # to avoid a redundant full-text scan inside the segmenter.
