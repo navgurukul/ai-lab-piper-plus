@@ -402,6 +402,17 @@ def phonemize_english_with_prosody(
         # After a regular word, next word needs space
         need_space = True
 
+    # Word gap at segment boundaries (Issue #6): the space before a word is
+    # only emitted when the NEXT word arrives, so an English segment that
+    # ends in whitespace loses its trailing gap.  In mixed-language texts
+    # the segmenter absorbs trailing whitespace into the preceding segment
+    # (multilingual._segment_text_multilingual), so "garden jaakar" would
+    # otherwise reach the model as one word ("ɡˈɑːɹdəndʒɑkər").  Emit the
+    # space token when the segment text ends in whitespace.
+    if text[-1:].isspace() and phonemes and phonemes[-1] != " ":
+        phonemes.append(" ")
+        prosody_list.append(ProsodyInfo(a1=0, a2=0, a3=0))
+
     return phonemes, prosody_list
 
 

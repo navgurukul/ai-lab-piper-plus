@@ -194,3 +194,72 @@ class TestSanitizeInput:
         tokens, prosody = p.phonemize_with_prosody("")
         assert tokens == []
         assert prosody == []
+
+    def test_trailing_space_emits_gap_token(self):
+        """Issue #6: a segment that ends in whitespace keeps its trailing gap."""
+        from piper_plus_g2p.english import phonemize_english_with_prosody
+
+        phonemes, prosody = phonemize_english_with_prosody("garden ")
+        assert phonemes and phonemes[-1] == " "
+        assert len(phonemes) == len(prosody)
+
+    def test_no_trailing_gap_without_trailing_space(self):
+        """Pure English output is unchanged when the text has no trailing space."""
+        from piper_plus_g2p.english import phonemize_english_with_prosody
+
+        phonemes, _ = phonemize_english_with_prosody("hello world")
+        assert phonemes[-1] != " "
+
+
+class TestWordGapAtSegmentBoundaries:
+    """Issue #6: mixed-language segment joins keep the word gap."""
+
+    LANGS = ["ja", "en", "zh", "es", "fr", "pt", "hinglish"]
+
+    @staticmethod
+    def _phonemizer():
+        from piper_plus_g2p.multilingual import MultilingualPhonemizer
+
+        return MultilingualPhonemizer(list(TestWordGapAtSegmentBoundaries.LANGS),
+                                      default_latin_language="en")
+
+    @requires_en
+    def test_en_hi_switch_keeps_gap(self):
+        # "garden jaakar" must reach the model as two words: the joined
+        # phonemes carry exactly one space token, between the two words.
+        tokens = self._phonemizer().phonemize("garden jaakar")
+        assert tokens.count(" ") == 1
+        assert 0 < tokens.index(" ") < len(tokens) - 1
+
+    def test_pure_hindi_tail_unchanged(self):
+        from piper_plus_g2p.hindi import phonemize_hindi
+
+        assert phonemize_hindi("aapka ghar hai")[-1] != " "
+
+    @requires_en
+    def test_every_mixed_testset_switch_has_gap(self):
+        import csv
+        from pathlib import Path
+
+        from piper_plus_g2p.registry import get_phonemizer
+
+        testset = Path(__file__).resolve().parent / "data" / "testset_v1.tsv"
+        rows = list(csv.DictReader(testset.open(encoding="utf-8"), delimiter="\t"))
+        checked = 0
+        for r in rows:
+            if r["category"] not in ("mix", "mix_deva"):
+                continue
+            segs = self._phonemizer().segment_text(r["text"])
+            outs = [get_phonemizer(s["language"]).phonemize(s["text"]) for s in segs]
+            # Adjacent segments always differ in language here (same-language
+            # runs are merged); every boundary must carry the word-gap token.
+            for a, b in zip(outs, outs[1:]):
+                if not a or not b:
+                    continue
+                checked += 1
+                assert a[-1] == " " or b[0] == " ", (
+                    r["id"],
+                    "".join(a[-4:]),
+                    "".join(b[:4]),
+                )
+        assert checked > 0
