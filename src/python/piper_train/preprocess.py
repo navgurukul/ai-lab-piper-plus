@@ -213,6 +213,19 @@ def main() -> None:
         "in the phoneme sequence (round 11 pause fix; e.g. '['). "
         "Default: None = punctuation dropped (round-10 behaviour).",
     )
+    # Round 14 (word-gap fix): the phonemizer's word-gap space token is
+    # normally DROPPED by the encoder (no space row in the phoneme_id_map;
+    # issue #6).  With --gap-token, each word gap is substituted with a map
+    # symbol (the unused id-7 row, "#", the espeak word-boundary row) so the
+    # model can learn word boundaries - the way round 11 mapped clause
+    # punctuation to "[" for pauses.  Leave unset for round-12 behaviour.
+    parser.add_argument(
+        "--gap-token",
+        default=None,
+        help="Map symbol to substitute for the word-gap space token in the "
+        "phoneme sequence (round 14 word-gap fix; e.g. '#'). "
+        "Default: None = word boundaries dropped (round-12 behaviour).",
+    )
     # Round 12 (utterance-ends fix): the synthetic corpus's sentence-final
     # word fades out (measured ~10+ dB below body RMS on the r11 corpus;
     # ear feedback 2026-11-26 confirmed weak sentence endings).  With
@@ -312,6 +325,31 @@ def main() -> None:
             "(ids %s)",
             args.pause_token,
             id_map[args.pause_token],
+        )
+
+    # Round 14 (word-gap fix): --gap-token must exist in the id map, or the
+    # encoder would silently drop the word gaps and the dataset would
+    # silently regress to round-12 behaviour.  Fail fast instead.
+    if getattr(args, "gap_token", None):
+        id_map = getattr(args, "phoneme_id_map", None)
+        if id_map is None:
+            _LOGGER.fatal(
+                "--gap-token requires the multilingual phonemization path "
+                "(language with 3+ parts); the id map is not available."
+            )
+            return
+        if args.gap_token not in id_map:
+            _LOGGER.fatal(
+                "Gap token %r not found in phoneme_id_map (%d symbols). "
+                "Check the map and re-run.",
+                args.gap_token,
+                len(id_map),
+            )
+            return
+        _LOGGER.info(
+            "Gap token enabled: word-gap space -> %r (ids %s)",
+            args.gap_token,
+            id_map[args.gap_token],
         )
 
     # Convert to paths and create output directories
@@ -1030,6 +1068,7 @@ def _phonemize_batch_multilingual_impl(
         encoder = PiperEncoder(
             args.phoneme_id_map,
             pause_token=getattr(args, "pause_token", None),
+            gap_token=getattr(args, "gap_token", None),
         )
 
         # EOS tokens that JapanesePhonemizer may emit (strip from segments)

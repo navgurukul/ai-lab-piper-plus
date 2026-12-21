@@ -28,6 +28,15 @@ _log = logging.getLogger(__name__)
 # (dropped).
 _PAUSE_SOURCE_CHARS = frozenset(", . ! ।".split())
 
+# Round 14 (word-gap fix): the phonemizer emits a " " token between words,
+# but no row in the phoneme_id_map spells a word boundary, so the encoder
+# drops it and the model has never seen one (issue #6).  With ``gap_token``
+# set, word-gap spaces are substituted with a real map symbol (the unused
+# "#" row, id 7, the espeak word-boundary row) so the model can learn word
+# boundaries - exactly the way round 11 mapped clause punctuation to "["
+# (id 8) for pauses.
+_GAP_SOURCE_CHAR = " "
+
 
 class PiperEncoder:
     """Encode IPA token sequences into Piper ``phoneme_ids``.
@@ -38,6 +47,12 @@ class PiperEncoder:
         Mapping from (PUA-encoded) symbol to its integer ID(s).
         Obtain via ``get_phoneme_id_map("ja")`` or from the model's
         ``config.json``.
+    pause_token : str | None
+        Round 11 pause fix: symbol for clause punctuation (",", ".",
+        "!", danda).  None = punctuation dropped.
+    gap_token : str | None
+        Round 14 word-gap fix: symbol for the word-gap space token.
+        None = word boundaries dropped (issue #6, round-12 behaviour).
     """
 
     def __init__(
@@ -46,6 +61,7 @@ class PiperEncoder:
         *,
         strict: bool = False,
         pause_token: str | None = None,
+        gap_token: str | None = None,
     ) -> None:
         self._id_map = phoneme_id_map
         self._strict = strict
@@ -53,6 +69,10 @@ class PiperEncoder:
         # "!", danda) is substituted with this symbol instead of being
         # dropped.  None = round-10 behaviour (punctuation dropped).
         self._pause_token = pause_token
+        # Round 14 (word-gap fix): when set, the word-gap space token is
+        # substituted with this symbol instead of being dropped.  None =
+        # round-12 behaviour (word boundaries dropped, issue #6).
+        self._gap_token = gap_token
 
     # -----------------------------------------------------------------
     # Public API
@@ -127,6 +147,8 @@ class PiperEncoder:
             for ch in mapped:
                 if self._pause_token is not None and ch in _PAUSE_SOURCE_CHARS:
                     ch = self._pause_token
+                elif self._gap_token is not None and ch == _GAP_SOURCE_CHAR:
+                    ch = self._gap_token
                 if ch in self._id_map:
                     ids.extend(self._id_map[ch])
                 else:
