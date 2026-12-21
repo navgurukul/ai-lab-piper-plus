@@ -79,7 +79,10 @@ class TestLatinHinglish:
     def test_classify_lexicon_wins(self):
         assert classify_latin_word("aapka") == "hi"
         assert classify_latin_word("hai") == "hi"
-        assert classify_latin_word("the") == "hi"
+        # Words valid in both languages are ambiguous, not Hindi (Issue #5).
+        assert classify_latin_word("the") == "amb"
+        assert classify_latin_word("to") == "amb"
+        assert classify_latin_word("main") == "amb"
 
     @requires_en
     def test_classify_english_tech_words(self):

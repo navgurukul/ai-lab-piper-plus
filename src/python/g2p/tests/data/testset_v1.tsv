@@ -1,0 +1,62 @@
+id	category	text	gold
+en01	en	Hello! I am Arzoo, and I will help you learn today.	{hello i am arzoo and i will help you learn today}
+en02	en	Let's go to the market and buy some fresh vegetables.	{lets go to the market and buy some fresh vegetables}
+en03	en	The cat is sitting on the mat near the door.	{the cat is sitting on the mat near the door}
+en04	en	Can you tell me the name of your best friend?	{can you tell me the name of your best friend}
+en05	en	Very good! You read the whole sentence without any mistake.	{very good you read the whole sentence without any mistake}
+en06	en	Please listen carefully and repeat after me.	{please listen carefully and repeat after me}
+en07	en	Water boils at one hundred degrees.	{water boils at one hundred degrees}
+en08	en	She wanted to go home, but the bus was late.	{she wanted to go home but the bus was late}
+en09	en	Main idea of the story is to be kind to others.	{main idea of the story is to be kind to others}
+en10	en	Do you have a pen? I need to write a letter.	{do you have a pen i need to write a letter}
+en11	en	The elephant is the biggest animal on land.	{the elephant is the biggest animal on land}
+en12	en	Thank you for trying. Let us try one more time.	{thank you for trying let us try one more time}
+hd01	hi_deva	नमस्ते! मैं आरज़ू हूँ, और आज मैं आपकी मदद करूँगी।	नमस्ते मैं आरज़ू हूँ और आज मैं आपकी मदद करूँगी
+hd02	hi_deva	बच्चे बगीचे में खेल रहे हैं।	बच्चे बगीचे में खेल रहे हैं
+hd03	hi_deva	क्या आप मुझे अपनी पसंदीदा कहानी सुनाएँगे?	क्या आप मुझे अपनी पसंदीदा कहानी सुनाएँगे
+hd04	hi_deva	खरगोश बहुत तेज़ दौड़ता है, पर कछुआ कभी हार नहीं मानता।	खरगोश बहुत तेज़ दौड़ता है पर कछुआ कभी हार नहीं मानता
+hd05	hi_deva	शाबाश! आपने बिल्कुल सही जवाब दिया।	शाबाश आपने बिल्कुल सही जवाब दिया
+hd06	hi_deva	सुबह जल्दी उठना सेहत के लिए अच्छा होता है।	सुबह जल्दी उठना सेहत के लिए अच्छा होता है
+hd07	hi_deva	पक्का, हम कल गाड़ी से स्कूल जाएँगे।	पक्का हम कल गाड़ी से स्कूल जाएँगे
+hd08	hi_deva	मुझे पढ़ना बहुत अच्छा लगता है।	मुझे पढ़ना बहुत अच्छा लगता है
+hr01	hi_roman	Main Arzoo hoon, aur aaj hum saath mein padhenge.	main arzoo hoon aur aaj hum saath mein padhenge
+hr02	hi_roman	Bachche bageeche mein khel rahe hain.	bachche bageeche mein khel rahe hain
+hr03	hi_roman	Kya aap mujhe apni pasandeeda kahani sunayenge?	kya aap mujhe apni pasandeeda kahani sunayenge
+hr04	hi_roman	Shabaash! Aapne bilkul sahi jawab diya.	shabaash aapne bilkul sahi jawab diya
+hr05	hi_roman	Subah jaldi uthna sehat ke liye achha hota hai.	subah jaldi uthna sehat ke liye achha hota hai
+hr06	hi_roman	Pakka, hum kal gaadi se school jayenge.	pakka hum kal gaadi se {school} jayenge
+hr07	hi_roman	Mujhe padhna bahut achha lagta hai.	mujhe padhna bahut achha lagta hai
+hr08	hi_roman	Ghar jaakar khana kha lo, phir kahani sunenge.	ghar jaakar khana kha lo phir kahani sunenge
+mx01	mix	Aapka order kal subah dispatch hoga.	aapka {order} kal subah {dispatch} hoga
+mx02	mix	Aaj hum ek new word seekhenge: delicious, matlab bahut tasty.	aaj hum ek {new word} seekhenge {delicious} matlab bahut {tasty}
+mx03	mix	Chalo, ab is sentence ko English mein bolo.	chalo ab is {sentence} ko {english} mein bolo
+mx04	mix	Tumne homework complete kar liya kya?	tumne {homework complete} kar liya kya
+mx05	mix	Ye wala question thoda tricky hai, but tum kar sakte ho.	ye wala {question} thoda {tricky} hai {but} tum kar sakte ho
+mx06	mix	Good job! Aapne sabhi answers sahi diye.	{good job} aapne sabhi {answers} sahi diye
+mx07	mix	Jab bhi doubt ho, mujhse please pooch lena.	jab bhi {doubt} ho mujhse {please} pooch lena
+mx08	mix	Main tumhe ek story sunati hoon about a clever fox.	main tumhe ek {story} sunati hoon {about a clever fox}
+mx09	mix	Apna notebook kholo aur page number five pe jao.	apna {notebook} kholo aur {page number five} pe jao
+mx10	mix	Is game mein tumhe sahi spelling choose karni hai.	is {game} mein tumhe sahi {spelling choose} karni hai
+mx11	mix	The answer is simple: paani ko garam karo.	{the answer is simple} paani ko garam karo
+mx12	mix	Mobile phone ko side mein rakh do, focus karo.	{mobile phone} ko {side} mein rakh do {focus} karo
+md01	mix_deva	आज हम एक new word सीखेंगे।	आज हम एक {new word} सीखेंगे
+md02	mix_deva	आपका answer बिल्कुल correct है।	आपका {answer} बिल्कुल {correct} है
+md03	mix_deva	चलो, अब next question पढ़ते हैं।	चलो अब {next question} पढ़ते हैं
+md04	mix_deva	Very good, आपने पूरा chapter पढ़ लिया।	{very good} आपने पूरा {chapter} पढ़ लिया
+nm01	num	Aapka OTP 4821 hai.	aapka {otp} chaar hazaar aath sau ikkees hai
+nm02	num	Iski keemat Rs 75,000 hai.	iski keemat pachhattar hazaar rupaye hai
+nm03	num	Class subah 9:30 baje shuru hogi.	{class} subah saadhe nau baje shuru hogi
+nm04	num	There are 12 months in a year.	{there are twelve months in a year}
+nm05	num	Hamare school mein 250 bachche hain.	hamare {school} mein dhaai sau bachche hain
+nn01	names	Priya aur Rohan ne Delhi se Mumbai tak train li.	priya aur rohan ne dilli se mumbai tak {train} li
+nn02	names	Meet Ananya and Rahul, our new classmates.	{meet} ananya {and} rahul {our new classmates}
+nn03	names	Lakshmi ne Kolkata mein Durga Puja dekhi.	lakshmi ne kolkata mein durga puja dekhi
+nn04	names	Sachin Tendulkar is a famous cricketer from India.	sachin tendulkar {is a famous cricketer from} india
+de01	deva_en	मुझे आज गार्डन जाकर मेडिटेशन करनी है।	मुझे आज {गार्डन} जाकर {मेडिटेशन} करनी है
+de02	deva_en	कल स्कूल में साइंस का टेस्ट है, इसलिए रिवीज़न कर लो।	कल {स्कूल} में {साइंस} का {टेस्ट} है इसलिए {रिवीज़न} कर लो
+de03	deva_en	अपना होमवर्क कंप्लीट करके टीचर को सबमिट करो।	अपना {होमवर्क कंप्लीट} करके {टीचर} को {सबमिट} करो
+de04	deva_en	मोबाइल चार्ज करके ऑनलाइन क्लास जॉइन कर लेना।	{मोबाइल चार्ज} करके {ऑनलाइन क्लास जॉइन} कर लेना
+de05	deva_en	डॉक्टर ने कहा है कि रोज़ एक्सरसाइज़ करना ज़रूरी है।	{डॉक्टर} ने कहा है कि रोज़ {एक्सरसाइज़} करना ज़रूरी है
+de06	deva_en	इस वीकेंड हम फैमिली के साथ पिकनिक पर जाएँगे।	इस {वीकेंड} हम {फैमिली} के साथ {पिकनिक} पर जाएँगे
+mx13	mix	Mujhe aaj garden jaakar meditation karni hai.	mujhe aaj {garden} jaakar {meditation} karni hai
+md05	mix_deva	मुझे आज garden जाकर meditation करनी है।	मुझे आज {garden} जाकर {meditation} करनी है

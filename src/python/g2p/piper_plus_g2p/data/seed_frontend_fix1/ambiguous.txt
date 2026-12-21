@@ -1,0 +1,3 @@
+# Roman spellings that are a common word in BOTH languages. Decided by the
+# neighbours: Hindi if more of the nearest unambiguous words are Hindi.
+the to main is do so me in on an us hi bat mat rate ride door dam

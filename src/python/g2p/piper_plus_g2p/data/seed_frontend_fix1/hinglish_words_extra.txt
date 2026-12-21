@@ -1,0 +1,24 @@
+# Common Roman-script Hindi words (one per line). Merged over the fork's
+# 69-word data/hi_hinglish_words.json for the routing experiment.
+# Words that are ALSO common English words go in ambiguous.txt instead.
+aaj aapko aapne aapse aaya aaye aayi aana aao abhi achha achhe achhi agar aise aisa aisi andar apna apne apni
+baad baat baatein bada bade badi bahar baje bachcha bachche bachchon banana banao bataiye batao bolo bola bolna bhai behen beta beti
+chahiye chalo chalte chalna chhota chhote chhoti chaar chhah
+dekho dekha dekhna dena dete deta deti diya diye dijiye din dono dost doosra doosre dost
+ek
+ghar gaana gaadi galat garam
+haan hamara hamare hamari hamein hota hote hoti hua hue hui hazaar
+idhar isliye iska iske iski inka inke inki
+jab jaana jaao jaakar jaata jaate jaati jayenge jayega jayegi jaisa jaise jaldi jawab jo jahan
+kab kahan kahani kaise kaisa kaisi kal kam kaam kabhi kaun khana khao khel khelna kholo kitna kitne kitni kiya kiye kijiye koi kuch kyunki ka ke ki ko
+lagta lagte lagti lekar lena lete leta leti liya liye lo log
+maa matlab mat milkar mujhe mujhse mujhko
+naam naya naye nayi neeche
+padhna padho padhenge padhai paani paas pasand pehle pehla pehli phir pooch poocho pooche poochna pura pure puri
+rakh rakho rakhna rahna raat roz
+saath sab sabhi sabse sakta sakte sakti samajh samjho samjha seekho seekhna seekhenge sunna suno sunao sunenge subah shaam shabaash shukriya sirf
+tak tab tarah teen tez theek thoda thodi thode tumhe tumhare tumhari tumne tumko tumse
+udhar upar unka unke unki uska uske uski uthna utho
+wala wale wali waqt
+zaroor zaroori zyada
+tum ho pe hum bas sahi ab tak kam din lag log par

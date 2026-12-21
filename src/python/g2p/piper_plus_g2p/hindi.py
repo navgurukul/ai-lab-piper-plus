@@ -9,9 +9,10 @@ Known limitations
 * Informal Latin spelling merges dental त and retroflex ट as ``t`` → ``t̪``.
 * Word-final Latin ``a`` is mapped to ``ɑ`` (आ), which matches ``aapka``
   but is an approximation for other spellings.
-* ``the`` / ``to`` / ``main`` are in the Hindi LID lexicon because they are
-  common romanizations of थे / तो / मैं; English uses of those spellings
-  are therefore classified as Hindi when ``hi`` is in the language set.
+* Words valid in BOTH Hindi romanization and English (``the`` / ``to`` /
+  ``main`` / ``is`` ...) sit in the ambiguous set of
+  ``data/hi_hinglish_words.json`` and are routed by the vote of their
+  nearest unambiguous neighbours in :func:`split_latin_hinglish_runs`.
 """
 
 from __future__ import annotations
@@ -252,6 +253,26 @@ def _load_hinglish_words() -> frozenset[str]:
     )
 
 
+@functools.cache
+def _load_ambiguous_words() -> frozenset[str]:
+    """Words valid in BOTH Hindi and English (decided by neighbour vote)."""
+    try:
+        with open(_HINGLISH_WORDS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        _LOGGER.warning(
+            "Hinglish lexicon unavailable at %s (%s); "
+            "ambiguous-word voting is disabled.",
+            _HINGLISH_WORDS_PATH,
+            exc,
+        )
+        return frozenset()
+    words_raw = data.get("ambiguous", []) if isinstance(data, dict) else []
+    return frozenset(
+        w.lower().strip() for w in words_raw if isinstance(w, str) and w.strip()
+    )
+
+
 def _word_in_cmu(word: str) -> bool:
     try:
         from .english import _get_g2p  # noqa: PLC0415
@@ -266,16 +287,33 @@ def _word_in_cmu(word: str) -> bool:
     return word.lower() in cmu
 
 
-def classify_latin_word(word: str) -> str:
-    """Return ``hi`` or ``en`` for a Latin-script word.
+def _classify_standalone(word: str) -> str:
+    """Two-way classification ignoring the ambiguous set.
 
-    Hindi lexicon wins. Else CMU English. Else Hindi (Hinglish default).
+    Fallback for an ambiguous word with no voters nearby: the word keeps
+    its standalone (pre-vote) classification.
+    """
+    w = word.strip(_STRIP_MARKS).lower()
+    if w in _load_hinglish_words():
+        return "hi"
+    return "en" if _word_in_cmu(w) else "hi"
+
+
+def classify_latin_word(word: str) -> str:
+    """Return ``hi``, ``en`` or ``amb`` for a Latin-script word.
+
+    Hindi lexicon wins. Ambiguous words (valid in both languages) return
+    ``amb`` and are decided by their nearest unambiguous neighbours in
+    :func:`split_latin_hinglish_runs`. Else CMU English. Else Hindi
+    (Hinglish default).
     """
     w = word.strip(_STRIP_MARKS).lower()
     if not w:
         return "hi"
     if w in _load_hinglish_words():
         return "hi"
+    if w in _load_ambiguous_words():
+        return "amb"
     if _word_in_cmu(w):
         return "en"
     return "hi"
@@ -286,40 +324,66 @@ def split_latin_hinglish_runs(text: str) -> list[tuple[str, str]]:
 
     Non-letter spans (spaces, punctuation) stay attached to the preceding
     word. A leading separator is attached to the first word.
+
+    Ambiguous words (``the``, ``to``, ``is`` ...) are decided by a vote of
+    their nearest unambiguous neighbours: at each of steps 1..3 the words
+    on both sides vote, and the vote stops as soon as one side has at
+    least two votes and is ahead. On a tie the nearest neighbour wins;
+    with no voters the word keeps its standalone classification.
     """
     pieces = [p for p in _RE_LATIN_SPLIT.split(text) if p]
     if not pieces:
         return []
 
-    tagged: list[tuple[str | None, str]] = []
-    for part in pieces:
-        if part.isalpha():
-            tagged.append((classify_latin_word(part), part))
+    tags: list[str | None] = [
+        classify_latin_word(p) if p.isalpha() else None for p in pieces
+    ]
+    word_idx = [i for i, t in enumerate(tags) if t is not None]
+
+    for pos, i in enumerate(word_idx):
+        if tags[i] != "amb":
+            continue
+        votes = {"hi": 0, "en": 0}
+        nearest = None
+        for step in (1, 2, 3):
+            for q in (pos - step, pos + step):
+                if 0 <= q < len(word_idx):
+                    t = tags[word_idx[q]]
+                    # Only words decided on their own evidence vote.
+                    if t in ("hi", "en") and classify_latin_word(
+                        pieces[word_idx[q]]
+                    ) != "amb":
+                        votes[t] += 1
+                        nearest = nearest or t
+            if votes["hi"] != votes["en"] and votes["hi"] + votes["en"] >= 2:
+                break
+        if votes["hi"] != votes["en"]:
+            tags[i] = "hi" if votes["hi"] > votes["en"] else "en"
         else:
-            tagged.append((None, part))
+            tags[i] = nearest or _classify_standalone(pieces[i])
 
     # Attach separators to the previous word; leading ones to the next.
     merged: list[tuple[str, str]] = []
     pending = ""
     current_lang: str | None = None
     buf = ""
-    for lang, part in tagged:
-        if lang is None:
+    for tag, part in zip(tags, pieces):
+        if tag is None:
             if current_lang is None:
                 pending += part
             else:
                 buf += part
             continue
         if current_lang is None:
-            current_lang = lang
+            current_lang = tag
             buf = pending + part
             pending = ""
             continue
-        if lang == current_lang:
+        if tag == current_lang:
             buf += part
             continue
         merged.append((current_lang, buf))
-        current_lang = lang
+        current_lang = tag
         buf = part
     if current_lang is not None:
         merged.append((current_lang, buf + pending))

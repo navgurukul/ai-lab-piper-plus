@@ -1,0 +1,5 @@
+# Corpus words reviewed as valid in BOTH Hindi and English (one per line).
+# They move from "words" to "ambiguous" in hi_hinglish_words.json, so the
+# neighbour vote decides per sentence. Reviewed by a Hindi speaker.
+# arzoo = the voice's name: Hindi in Hindi sentences, English in English ones.
+arzoo
