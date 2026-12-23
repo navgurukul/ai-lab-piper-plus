@@ -42,6 +42,7 @@ __all__ = [
 
 _SCHWA = "ə"
 _HINGLISH_WORDS_PATH = Path(__file__).parent / "data" / "hi_hinglish_words.json"
+_ENGLISH_OVERRIDES_PATH = Path(__file__).parent / "data" / "en_override_words.json"
 
 _PUNCTUATION = set(",.;:!?।॥")
 _STRIP_MARKS = ".,;:!?"
@@ -319,6 +320,27 @@ def _load_ambiguous_words() -> frozenset[str]:
     )
 
 
+@functools.cache
+def _load_english_overrides() -> frozenset[str]:
+    """Words the training-text word table marks English that this router
+    must never send to Hindi.  Looked up before every other list."""
+    try:
+        with open(_ENGLISH_OVERRIDES_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        _LOGGER.warning(
+            "English-override lexicon unavailable at %s (%s); "
+            "word-table English words fall back to the old routing.",
+            _ENGLISH_OVERRIDES_PATH,
+            exc,
+        )
+        return frozenset()
+    words_raw = data.get("words", []) if isinstance(data, dict) else []
+    return frozenset(
+        w.lower().strip() for w in words_raw if isinstance(w, str) and w.strip()
+    )
+
+
 def _word_in_cmu(word: str) -> bool:
     try:
         from .english import _get_g2p  # noqa: PLC0415
@@ -348,14 +370,18 @@ def _classify_standalone(word: str) -> str:
 def classify_latin_word(word: str) -> str:
     """Return ``hi``, ``en`` or ``amb`` for a Latin-script word.
 
-    Hindi lexicon wins. Ambiguous words (valid in both languages) return
+    The English-override lexicon (data/en_override_words.json — the
+    training-text word table's English words) wins first.  Then the
+    Hindi lexicon.  Ambiguous words (valid in both languages) return
     ``amb`` and are decided by their nearest unambiguous neighbours in
-    :func:`split_latin_hinglish_runs`. Else CMU English. Else Hindi
+    :func:`split_latin_hinglish_runs`.  Else CMU English.  Else Hindi
     (Hinglish default).
     """
     w = word.strip(_STRIP_MARKS).lower()
     if not w:
         return "hi"
+    if w in _load_english_overrides():
+        return "en"
     if w in _load_hinglish_words():
         return "hi"
     if w in _load_ambiguous_words():
